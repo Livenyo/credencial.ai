@@ -34,12 +34,15 @@ Only maintainers.
 4. On npm, open **Staged Packages**, check the version and approve it with your second factor.
 5. Run the `Published` workflow with the version. It installs what is on npm and tests it.
 
-### Once, before the first version
+### The first version of a package
 
-npm only accepts the workflow after the package exists.
+npm only accepts the workflow after the package exists, and a package that only has a version waiting goes away when that version is rejected, with its settings. So do all of this on the day of the first version, in this order.
 
 1. In the npm organization, require the second factor and have at least two owners.
-2. In `packages/browser`, with the version changed only in your copy to `0.0.1-setup`, run `npm stage publish --tag setup`. npm creates an empty `0.0.0-stage`, and the content is not public.
-3. In the settings of the package, add the trusted publisher: this repository, `publish.yml`, environment `npm`, and only `npm stage publish` allowed. Choose **Require two-factor authentication and disallow tokens**.
-4. Reject the `0.0.1-setup` that is waiting, and undo the change in your copy.
-5. In the settings of this repository, create the environment `npm` with required reviewers, limited to the tags `browser-v*`. Protect `main` and those tags, and turn on private vulnerability reporting.
+2. In this repository, the environment `npm` asks for the approval of a maintainer and only accepts the tags `browser-v*`. `main` and those tags are protected, and private vulnerability reporting is on.
+3. In an empty folder outside this repository, write a `package.json` with the name of the package, the version `0.0.1-setup`, the license and the same `repository`. Run `npm stage publish --tag setup --access public` there. After some minutes, `npm view <package>` shows only an empty `0.0.0-stage`.
+4. Authorize the workflow, which can only leave versions waiting: `npm trust github <package> --file publish.yml --repo Livenyo/credencial.ai --env npm --allow-stage-publish`. It expires if nothing is published in 2 days.
+5. In the settings of the package on npm, choose **Require two-factor authentication and disallow tokens**.
+6. Publish the first version, as in the section above, and approve only that one.
+7. Only now, reject the `0.0.1-setup` that is still waiting: `npm stage list <package>` shows its id, for `npm stage reject <id>`. Check that the first version is still there.
+8. Run `npm logout`.
