@@ -1,0 +1,30 @@
+{
+  "name": "@credencial-ai/browser",
+  "version": "0.4.0",
+  "description": "Login e aviso de cookies do Credencial.ai para aplicações que rodam no navegador",
+  "keywords": ["credencial", "login", "oidc", "openid-connect", "pkce", "cookies", "consent", "lgpd"],
+  "license": "Apache-2.0",
+  "homepage": "https://credencial.ai/guia/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Livenyo/credencial.ai.git",
+    "directory": "packages/browser"
+  },
+  "bugs": { "url": "https://github.com/Livenyo/credencial.ai/issues" },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": { "types": "./types/login.d.ts", "default": "./src/login.js" },
+    "./consent": { "types": "./types/consent.d.ts", "default": "./src/consent.js" }
+  },
+  "files": ["src", "types"],
+  "publishConfig": { "access": "public" },
+  "scripts": {
+    "prepack": "tsc -p tsconfig.types.json",
+    "test": "vitest run --dir test"
+  },
+  "devDependencies": {
+    "happy-dom": "21.0.4",
+    "vitest": "5.1.2"
+  }
+}

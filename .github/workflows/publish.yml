@@ -1,0 +1,48 @@
+name: Publish
+
+# A tag of a version starts it, a person approves it in the environment, and npm keeps the package waiting until a person
+# approves it there too, with the second factor. No token is kept anywhere (CONTRIBUTING.md).
+on:
+  push:
+    tags: ['browser-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+
+jobs:
+  test:
+    name: Test
+    uses: ./.github/workflows/ci.yml
+
+  stage:
+    name: Leave waiting on npm
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      # How npm knows this workflow, and what the proof of origin is signed with.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # No cache: what another run left there would reach the package.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: The tag is this version, and it is in main
+        run: |
+          test "$GITHUB_REF_NAME" = "browser-v$(node -p "require('./packages/browser/package.json').version")"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - run: npm ci --ignore-scripts
+      - name: Stage
+        working-directory: packages/browser
+        run: npm stage publish --provenance --access public

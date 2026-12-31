@@ -1,0 +1,7 @@
+node_modules/
+packages/*/types/
+test-results/
+playwright-report/
+*.tgz
+*.log
+.env

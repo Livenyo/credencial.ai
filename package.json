@@ -1,0 +1,24 @@
+{
+  "name": "credencial-ai-integrations",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "workspaces": ["packages/*"],
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p packages/browser && tsc --noEmit -p packages/browser/e2e",
+    "test": "npm run test -w @credencial-ai/browser",
+    "test:package": "node scripts/install-package.mjs && playwright test",
+    "test:package:published": "node scripts/test-published.mjs",
+    "verify": "npm run lint && npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.2",
+    "@types/node": "24.19.5",
+    "eslint": "10.17.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.77.0"
+  }
+}
