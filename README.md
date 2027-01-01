@@ -7,6 +7,7 @@ What you use to connect an application to [Credencial.ai](https://credencial.ai)
 | Package | What it does |
 | --- | --- |
 | [`@credencial-ai/browser`](packages/browser) | Login and cookie notice for applications that run in the browser. No dependencies. |
+| [`@credencial-ai/node`](packages/node) | Authorization, token checks and login for servers in Node. |
 
 The [integration guide](https://credencial.ai/guia/) (in Portuguese) covers the whole path, including applications that log in on the server.
 

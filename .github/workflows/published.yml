@@ -8,7 +8,7 @@ on:
         description: Package
         required: true
         type: choice
-        options: [browser]
+        options: [browser, node]
       version:
         description: Version on npm, such as 0.4.0
         required: true

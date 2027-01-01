@@ -7,7 +7,7 @@
   "engines": { "node": ">=24" },
   "scripts": {
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit -p packages/browser && tsc --noEmit -p packages/browser/e2e",
+    "typecheck": "tsc --noEmit -p packages/browser && tsc --noEmit -p packages/browser/e2e && tsc --noEmit -p packages/node",
     "test": "npm run test --workspaces",
     "test:package": "node scripts/test-package.mjs",
     "verify": "npm run lint && npm run typecheck && npm test"
