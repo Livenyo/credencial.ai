@@ -125,7 +125,16 @@ describe('renew', () => {
     expect(await credencial.login.renew(one)).not.toEqual(one);
   });
 
-  it('forgets the answer soon', async () => {
+  it('follows the clock that it was given', async () => {
+    let now = Date.now();
+    const { login } = create({ now: () => now });
+    await login.renew(tokens);
+    now += 10_000;
+    await login.renew(tokens);
+    expect(service.times(TOKEN)).toBe(2);
+  });
+
+  it('does not keep the answer in memory', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await credencial.login.renew(tokens);
     await vi.advanceTimersByTimeAsync(10_000);

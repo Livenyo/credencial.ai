@@ -69,7 +69,7 @@ export class Credencial {
     this.#timeoutMs = timeoutMs;
     this.#options = { ...options };
     this.#provider = new Provider({ issuer, clientId, clientSecret, timeoutMs, now });
-    this.login = new Login(this.#provider, { issuer, clientId, audience, organizationClaim, returnTo, home });
+    this.login = new Login(this.#provider, { issuer, clientId, audience, organizationClaim, returnTo, home, now });
   }
 
   /**

@@ -29,12 +29,12 @@ const random = () => randomBytes(32).toString('base64url');
 export class Login {
   #provider;
   #options;
-  /** @type {Map<string, Promise<Tokens>>} */
+  /** @type {Map<string, { renewal: Promise<Tokens>, until: number }>} */
   #renewals = new Map();
 
   /**
    * @param {import('./provider.js').Provider} provider
-   * @param {{ issuer: string, clientId: string, audience: string | undefined, organizationClaim: string | undefined, returnTo: string | undefined, home: string | undefined }} options
+   * @param {{ issuer: string, clientId: string, audience: string | undefined, organizationClaim: string | undefined, returnTo: string | undefined, home: string | undefined, now: () => number }} options
    */
   constructor(provider, options) {
     this.#provider = provider;
@@ -111,15 +111,17 @@ export class Login {
    */
   renew({ refreshToken }) {
     const shared = this.#renewals.get(refreshToken);
-    if (shared) return shared;
+    if (shared && this.#options.now() < shared.until) return shared.renewal;
     const renewal = this.#ask({ grant_type: 'refresh_token', refresh_token: refreshToken }).catch((error) => {
       throw error instanceof CredencialError && error.code === 'refused' ? new CredencialError('sign-in-required', 'The session ended') : error;
     });
-    this.#renewals.set(refreshToken, renewal);
-    renewal.then(
-      () => setTimeout(() => this.#renewals.delete(refreshToken), SHARED_MS).unref(),
-      () => this.#renewals.delete(refreshToken),
-    );
+    const one = { renewal, until: Infinity };
+    this.#renewals.set(refreshToken, one);
+    const forget = () => this.#renewals.get(refreshToken) === one && this.#renewals.delete(refreshToken);
+    renewal.then(() => {
+      one.until = this.#options.now() + SHARED_MS;
+      setTimeout(forget, SHARED_MS).unref();
+    }, forget);
     return renewal;
   }
 
