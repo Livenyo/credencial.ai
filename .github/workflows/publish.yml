@@ -1,10 +1,10 @@
 name: Publish
 
-# A tag of a version starts it, a person approves it in the environment, and npm keeps the package waiting until a person
+# A tag such as `browser-v1.2.3` starts it for that package, a person approves it in the environment, and npm keeps the package waiting until a person
 # approves it there too, with the second factor. No token is kept anywhere (CONTRIBUTING.md).
 on:
   push:
-    tags: ['browser-v*']
+    tags: ['browser-v*', 'node-v*']
 
 permissions:
   contents: read
@@ -38,11 +38,14 @@ jobs:
           node-version: 24.24.0
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: The tag is this version, and it is in main
+      - name: The tag is a version of one package, and it is in main
+        id: tag
         run: |
-          test "$GITHUB_REF_NAME" = "browser-v$(node -p "require('./packages/browser/package.json').version")"
+          package="${GITHUB_REF_NAME%%-v*}"
+          test "$GITHUB_REF_NAME" = "$package-v$(node -p "require('./packages/$package/package.json').version")"
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          echo "folder=packages/$package" >> "$GITHUB_OUTPUT"
       - run: npm ci --ignore-scripts
       - name: Stage
-        working-directory: packages/browser
+        working-directory: ${{ steps.tag.outputs.folder }}
         run: npm stage publish --provenance --access public
