@@ -32,6 +32,10 @@ export const { kind, subject }: { kind: 'person' | 'agent' | 'application'; subj
 export const { url, attempt }: { url: string; attempt: Attempt } = await credencial.login.start();
 export const tokens: Tokens = (await credencial.login.finish(url, attempt)).tokens;
 export const code = (error: unknown) => (error instanceof CredencialError ? error.code : undefined);
+// A double for the tests of the customer, without the class.
+export const double: Pick<Credencial, 'decide'> = { decide: async () => ({ decision: 'refused', reason: 'no-access' }) };
+// @ts-expect-error The action is missing.
+await credencial.decide({ subject: 'a', organizationId: 'b' });
 // @ts-expect-error Who the API expects is missing.
 await credencial.verify('token');
 // @ts-expect-error The secret is missing.

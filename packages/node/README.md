@@ -37,8 +37,9 @@ if (answer.decision !== 'allowed') return recusar(answer);
 | `allowed` | Execute |
 | `pending` | Só para agentes. Uma pessoa ainda vai decidir. Pergunte de novo depois, com a mesma `operation` |
 | `refused` | Não execute. `reason` diz por quê |
-| `unavailable` | Não execute. Não houve resposta. `message` pode ir para o log, e `retryAfter` diz quantos segundos esperar |
+| `unavailable` | Não execute. Nada foi decidido. `message` pode ir para o log, e `retryAfter` diz quantos segundos esperar. Com `status` 400 ou 403, esperar não resolve: confira a pergunta ou a página "Aplicação" |
 
+- `action` é obrigatória. Sem ela, nada é perguntado, e a resposta é `unavailable`.
 - Não guarde a resposta: pergunte a cada operação, para que uma revogação valha na hora.
 - Para um agente executar uma ação sensível, envie `operation: { id, description }`. Guarde o `id` e repita o mesmo enquanto a resposta for `pending`.
 - `credencial.organizationsOf(subject)` lista as organizações da pessoa, só para mostrar opções.
@@ -61,21 +62,27 @@ Se o login acontece no navegador, informe `loginClientId`, o "Cliente do login".
 const { url, attempt } = await credencial.login.start();
 
 // No retorno: apague a tentativa antes de usar. Cada uma vale uma vez.
-const { subject, name, tokens } = await credencial.login.finish(request.url, attempt);
+const session = await credencial.login.finish(request.url, attempt); // subject, name e tokens
+await guardar(session);
 
-// Antes de usar a sessão:
-if (Date.now() >= tokens.renewAt) tokens = await credencial.login.renew(tokens);
+// Antes de usar a sessão. O token anterior não vale mais, então guarde o novo na hora.
+if (Date.now() >= session.tokens.renewAt) {
+  session.tokens = await credencial.login.renew(session.tokens);
+  await guardar(session);
+}
 
 // Ao sair: apague a sua sessão e envie a pessoa para este endereço.
-const end = await credencial.login.endUrl(tokens);
+const end = await credencial.login.endUrl(session.tokens);
 ```
 
 - **O pacote não guarda sessões.** Guarde os tokens no servidor, e dê ao navegador só um código aleatório em um cookie `HttpOnly`, `Secure` e `SameSite=Lax`. Crie um código novo a cada login.
+- **Se `finish` der erro,** comece outro login. O mesmo endereço de retorno não serve de novo.
+- **Para entrar direto em uma organização,** use `start({ organization })`. Exige `organizationClaim`.
 - **Cada `refreshToken` vale um uso.** Pedidos simultâneos no mesmo processo viram uma renovação só. Com mais de um servidor, use uma trava por sessão.
 
 ## Erros
 
-`verify`, `organizationsOf` e o login dão `CredencialError`, com um destes valores em `code`. A mensagem nunca traz token, segredo ou dado pessoal.
+`verify`, `organizationsOf` e o login dão `CredencialError`, com um destes valores em `code`. A mensagem nunca traz token, segredo ou dado pessoal. Quando houve resposta, o erro pode trazer também `status`, `retryAfter` e `correlationId`, que o suporte pede.
 
 | `code` | O que aconteceu | O que fazer |
 | --- | --- | --- |
@@ -84,7 +91,7 @@ const end = await credencial.login.endUrl(tokens);
 | `sign-in-required` | A sessão terminou | Apague a sua e comece outro login |
 | `interrupted` | A resposta do login se perdeu | Comece outro login. Quem ainda está conectado não vê formulário |
 | `credential-refused` | O login não aceita o segredo da aplicação | Confira a credencial. Não apague as sessões |
-| `unavailable` | O Credencial.ai não respondeu | Responda 503 e deixe tentar de novo |
+| `unavailable` | O Credencial.ai não respondeu, ou recusou o pedido: veja `status` | Responda 503 e deixe tentar de novo. Não apague as sessões |
 
 Uma configuração errada dá `TypeError`.
 

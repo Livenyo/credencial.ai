@@ -1,8 +1,7 @@
-import { inspect } from 'node:util';
 import { generateKeyPair } from 'jose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCredencial, type Credencial, type Kind } from '../src/index.js';
-import { AUDIENCE, CLIENT, PERSON, SECRET, Service, STORE } from './service.ts';
+import { AUDIENCE, CLIENT, PERSON, SECRET, Service, shown, STORE } from './service.ts';
 
 const ALL: Kind[] = ['person', 'agent', 'application'];
 let service: Service;
@@ -78,12 +77,26 @@ describe('verify', () => {
     }
   });
 
+  it('uses the clock that it was given', async () => {
+    await expect(create({ now: () => Date.now() + 301_000 }).verify(await service.token(), { accept: ALL })).rejects.toMatchObject({ code: 'refused' });
+  });
+
+  it('reads the keys once in five minutes', async () => {
+    const token = await service.token({ exp: Math.floor(Date.now() / 1000) + 3_600 });
+    await credencial.verify(token, { accept: ALL });
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 299_000 });
+    await credencial.verify(token, { accept: ALL });
+    expect(service.times('/realms/a/certs')).toBe(1);
+  });
+
   it('follows a change of key, without asking for the keys at every strange token', async () => {
     await credencial.verify(await service.token(), { accept: ALL });
     const before = await service.token();
     await service.rotate();
-    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 31_000 });
     const after = await service.token();
+    // The keys are not read twice in 30 seconds. A new one is published a day before it signs, so nobody notices.
+    await expect(credencial.verify(after, { accept: ALL })).rejects.toMatchObject({ code: 'refused' });
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 30_000 });
     expect(await credencial.verify(after, { accept: ALL })).toMatchObject({ kind: 'person' });
     await expect(credencial.verify(before, { accept: ALL })).rejects.toMatchObject({ code: 'refused' });
     await expect(credencial.verify(before, { accept: ALL })).rejects.toMatchObject({ code: 'refused' });
@@ -106,11 +119,20 @@ describe('verify', () => {
     expect(await credencial.verify(token, { accept: ALL })).toMatchObject({ kind: 'person' });
   });
 
-  it('does not follow a login that points elsewhere', async () => {
-    const good = { issuer: service.issuer, authorization_endpoint: `${service.issuer}/auth`, token_endpoint: `${service.issuer}/token`, end_session_endpoint: `${service.issuer}/logout`, jwks_uri: `${service.issuer}/certs` };
-    for (const wrong of [{ issuer: 'https://login.example.com' }, { jwks_uri: 'https://keys.example.com/' }, { token_endpoint: undefined }]) {
-      service.replies.set('/realms/a/.well-known/openid-configuration', () => ({ status: 200, body: { ...good, ...wrong } }));
-      await expect(create().verify(await service.token(), { accept: ALL })).rejects.toMatchObject({ code: 'unavailable' });
+  it.each(['issuer', 'authorization_endpoint', 'token_endpoint', 'end_session_endpoint', 'jwks_uri'])('does not follow a login with the %s of another, or without it', async (name) => {
+    const at = (issuer: string): Record<string, string> => ({ issuer, authorization_endpoint: `${issuer}/auth`, token_endpoint: `${issuer}/token`, end_session_endpoint: `${issuer}/logout`, jwks_uri: `${issuer}/certs` });
+    // It would answer everything well.
+    const other = await new Service().open();
+    try {
+      for (const value of [at(other.issuer)[name], undefined]) {
+        service.replies.set('/realms/a/.well-known/openid-configuration', () => ({ status: 200, body: { ...at(service.issuer), [name]: value } }));
+        const asks = create();
+        await expect(asks.verify(await service.token(), { accept: ALL })).rejects.toMatchObject({ code: 'unavailable', message: expect.stringContaining('Another login') });
+        expect((await asks.decide({ subject: PERSON, organizationId: STORE, action: 'see-orders' })).decision).toBe('unavailable');
+      }
+      expect(other.asked).toEqual([]);
+    } finally {
+      await other.close();
     }
   });
 
@@ -125,7 +147,6 @@ describe('verify', () => {
   it('never shows the token or the person in the error', async () => {
     const token = await service.token({ exp: 1_000_000, name: 'Marina Alves' });
     const error = await credencial.verify(token, { accept: ALL }).catch((found: unknown) => found);
-    const shown = inspect(error, { depth: 9, showHidden: true });
-    for (const secret of [token, PERSON, 'Marina', SECRET]) expect(shown).not.toContain(secret);
+    for (const secret of [token, PERSON, 'Marina', SECRET]) expect(shown(error)).not.toContain(secret);
   });
 });

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { inspect } from 'node:util';
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey } from 'jose';
 
 export const CLIENT = 'application';
@@ -14,6 +15,9 @@ export interface Asked {
   authorization: string | undefined;
   body: Record<string, unknown>;
 }
+/** What may go to a log: everything that an error or an answer holds. */
+export const shown = (value: unknown) => inspect(value, { depth: 9, showHidden: true });
+
 type Reply = { status: number; body?: unknown; headers?: Record<string, string>; hang?: boolean };
 
 /** Making a key is slow, so every service uses the same ones, in the same order. */
@@ -34,6 +38,8 @@ export class Service {
   /** Replaces the answer of an address. */
   replies = new Map<string, () => Reply | Promise<Reply>>();
   nonce = '';
+  /** Runs when an answer is never going to come. */
+  onSilence = () => {};
   /** More fields for the tokens of a login. */
   extra: Record<string, unknown> = {};
   private server!: Server;
@@ -51,7 +57,7 @@ export class Service {
       const json = request.headers['content-type'] === 'application/json';
       this.asked.push({ path, authorization: request.headers.authorization, body: json ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(text)) });
       const reply = await (this.replies.get(path)?.() ?? this.answer(path));
-      if (reply.hang) return;
+      if (reply.hang) return this.onSilence();
       response.writeHead(reply.status, { 'content-type': 'application/json', ...reply.headers }).end(typeof reply.body === 'string' ? reply.body : JSON.stringify(reply.body ?? {}));
     });
     await new Promise<void>((done) => this.server.listen(0, '127.0.0.1', done));
@@ -84,7 +90,7 @@ export class Service {
   /** A token of a person, unless the fields say something else. */
   token(claims: Record<string, unknown> = {}, { key = this.signer.key as CryptoKey | Uint8Array, alg = 'RS256', kid = this.signer.kid } = {}): Promise<string> {
     const now = Math.floor(Date.now() / 1000);
-    const all = { iss: this.issuer, aud: AUDIENCE, sub: PERSON, typ: 'Bearer', azp: CLIENT, sid: 'session', iat: now, exp: now + 300, ...claims };
+    const all = { jti: randomUUID(), iss: this.issuer, aud: AUDIENCE, sub: PERSON, typ: 'Bearer', azp: CLIENT, sid: 'session', iat: now, exp: now + 300, ...claims };
     return new SignJWT(JSON.parse(JSON.stringify(all))).setProtectedHeader({ alg, kid }).sign(key);
   }
 

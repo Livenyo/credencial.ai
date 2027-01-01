@@ -1,11 +1,13 @@
 import { secure } from './address.js';
 import { CredencialError } from './error.js';
 import { Login } from './login.js';
-import { Provider } from './provider.js';
+import { Provider, secondsOf } from './provider.js';
 
 export { CredencialError };
 
 const KINDS = ['person', 'agent', 'application'];
+/** The longest that a timer of Node waits. */
+const LONGEST_MS = 2 ** 31 - 1;
 
 /**
  * @typedef {import('./error.js').CredencialErrorCode} CredencialErrorCode
@@ -29,7 +31,7 @@ const KINDS = ['person', 'agent', 'application'];
  * @typedef {object} Question
  * @property {string} subject Who acts: the `subject` of `verify` or of `login.finish`, and never one sent by who asks.
  * @property {string} organizationId
- * @property {string} [action] Without it, the answer says only if there is access to the organization.
+ * @property {string} action Its identifier, as it was declared in the panel.
  * @property {{ id: string, description: string }} [operation] What a person approves when an agent asks for a sensitive
  *   action. Repeat the same `id` until the answer is no longer `pending`.
  *
@@ -37,24 +39,27 @@ const KINDS = ['person', 'agent', 'application'];
  * @typedef {{ decision: 'pending', expiresAt?: string }} Pending A person still has to decide. Ask again later.
  * @typedef {{ decision: 'refused', reason: string }} Refused New reasons may appear.
  * @typedef {{ decision: 'unavailable', message: string, status?: number, retryAfter?: number, correlationId?: string }} Unavailable
- *   There was no answer. `message` may go to a log, `retryAfter` is in seconds, and the support asks for `correlationId`.
+ *   Nothing was decided. `message` may go to a log, `retryAfter` is in seconds, and the support asks for `correlationId`.
+ *   With `status` 400 or 403, something is wrong in the question or in the page "Aplicação", and waiting does not help.
  * @typedef {Allowed | Pending | Refused | Unavailable} Answer
  *
  * @typedef {'person' | 'agent' | 'application'} Kind
  * @typedef {{ kind: Kind, subject: string, organizationId?: string }} Sender
+ *
+ * @typedef {Pick<Client, 'decide' | 'organizationsOf' | 'verify'> & { readonly login: Pick<Login, 'start' | 'finish' | 'renew' | 'endUrl'> }} Credencial
+ *   What `createCredencial` gives. In your tests, any object with the same functions serves.
  */
 
 /** @param {unknown} value */
 const text = (value) => (typeof value === 'string' && value ? value : undefined);
 
-/** Who is acting, and if they may. Create it with `createCredencial`. */
-export class Credencial {
+/** Who is acting, and if they may. */
+class Client {
   #options;
   #provider;
   #api;
   #timeoutMs;
-  /** The login in the server. It does not serve an application that logs in in the browser. @readonly */
-  login;
+  #login;
 
   /** @param {CredencialOptions} options */
   constructor(options) {
@@ -64,12 +69,17 @@ export class Credencial {
     if (home !== undefined) secure('home', home);
     if (!text(clientId)) throw new TypeError('clientId is missing');
     if (!text(clientSecret)) throw new TypeError('clientSecret is missing');
-    if (!(timeoutMs > 0)) throw new TypeError('timeoutMs must be more than zero');
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > LONGEST_MS) throw new TypeError('timeoutMs must be a whole number of milliseconds');
     this.#api = secure('api', api).href.replace(/\/+$/, '');
     this.#timeoutMs = timeoutMs;
     this.#options = { ...options };
     this.#provider = new Provider({ issuer, clientId, clientSecret, timeoutMs, now });
-    this.login = new Login(this.#provider, { issuer, clientId, audience, organizationClaim, returnTo, home, now });
+    this.#login = new Login(this.#provider, { issuer, clientId, audience, organizationClaim, returnTo, home, now });
+  }
+
+  /** The login in the server. It does not serve an application that logs in in the browser. */
+  get login() {
+    return this.#login;
   }
 
   /**
@@ -80,15 +90,17 @@ export class Credencial {
    * @returns {Promise<Answer>}
    */
   async decide(question) {
-    const { status, body, retryAfter, message } = await this.#ask('', question);
-    if (status === 200) {
+    // Without the action, Credencial would answer about the organization, and a wrong name in the code would allow it.
+    if (!text(question?.action)) return { decision: 'unavailable', message: 'Nothing was asked: the action is missing' };
+    const { body, error } = await this.#ask('', question);
+    if (body) {
       const [actor, role, reason, expiresAt] = [body['actor'], text(body['role']), text(body['reason']), text(body['expiresAt'])];
       if (body['decision'] === 'allowed') return { decision: 'allowed', ...((actor === 'person' || actor === 'agent') && { actor }), ...(role && { role }) };
       if (body['decision'] === 'pending') return { decision: 'pending', ...(expiresAt && { expiresAt }) };
       if (body['decision'] === 'refused') return { decision: 'refused', reason: reason ?? 'unknown' };
     }
-    const correlationId = text(body['correlationId']);
-    return { decision: 'unavailable', message: message ?? 'Credencial gave an unknown answer', ...(status && { status }), ...(retryAfter && { retryAfter }), ...(correlationId && { correlationId }) };
+    const { message, status, retryAfter, correlationId } = error ?? UNKNOWN();
+    return { decision: 'unavailable', message, ...(status && { status }), ...(retryAfter && { retryAfter }), ...(correlationId && { correlationId }) };
   }
 
   /**
@@ -97,9 +109,10 @@ export class Credencial {
    * @returns {Promise<{ id: string, name: string }[]>}
    */
   async organizationsOf(subject) {
-    const { status, body, message } = await this.#ask('/organizations', { subject });
-    const list = status === 200 ? body['organizations'] : undefined;
-    if (!Array.isArray(list) || !list.every((one) => text(one?.id) && typeof one.name === 'string')) throw new CredencialError('unavailable', message ?? 'Credencial gave an unknown answer');
+    const { body, error } = await this.#ask('/organizations', { subject });
+    if (error) throw error;
+    const list = body['organizations'];
+    if (!Array.isArray(list) || !list.every((one) => text(one?.id) && typeof one.name === 'string')) throw UNKNOWN();
     return list.map(({ id, name }) => ({ id, name }));
   }
 
@@ -132,7 +145,7 @@ export class Credencial {
    * One wait for everything, including the own token.
    * @param {string} path
    * @param {unknown} question
-   * @returns {Promise<{ status?: number, body: Record<string, unknown>, retryAfter?: number, message?: string }>}
+   * @returns {Promise<{ body: Record<string, unknown>, error?: undefined } | { body?: undefined, error: CredencialError }>}
    */
   async #ask(path, question) {
     const signal = AbortSignal.timeout(this.#timeoutMs);
@@ -145,16 +158,21 @@ export class Credencial {
         redirect: 'error',
         signal,
       });
-      const { status, headers } = response;
+      const { status } = response;
       if (status === 401) void this.#provider.forgetOwnToken(token);
-      const body = /** @type {Record<string, unknown> | undefined} */ (await response.json().catch(() => undefined));
-      const retryAfter = Number(headers.get('retry-after'));
-      return { status, body: body && typeof body === 'object' ? body : {}, ...(retryAfter > 0 && { retryAfter }), ...(status !== 200 && { message: `Credencial answered ${status}` }) };
+      const answer = await response.json().catch(() => undefined);
+      const body = /** @type {Record<string, unknown>} */ (answer && typeof answer === 'object' ? answer : {});
+      if (status === 200) return { body };
+      return { error: new CredencialError('unavailable', `Credencial answered ${status}`, { status, retryAfter: secondsOf(response), correlationId: text(body['correlationId']) }) };
     } catch (error) {
-      return { body: {}, message: error instanceof CredencialError ? error.message : signal.aborted ? 'Credencial took too long to answer' : 'Credencial could not be reached' };
+      if (!(error instanceof CredencialError)) return { error: new CredencialError('unavailable', signal.aborted ? 'Credencial took too long to answer' : 'Credencial could not be reached') };
+      // The other codes are about a person, and here only the application asks.
+      return { error: error.code === 'credential-refused' ? error : new CredencialError('unavailable', error.message, error) };
     }
   }
 }
+
+const UNKNOWN = () => new CredencialError('unavailable', 'Credencial gave an unknown answer');
 
 /**
  * @template T
@@ -171,5 +189,6 @@ const within = (promise, signal) =>
 /**
  * One for the whole server.
  * @param {CredencialOptions} options
+ * @returns {Credencial}
  */
-export const createCredencial = (options) => new Credencial(options);
+export const createCredencial = (options) => new Client(options);

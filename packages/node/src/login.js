@@ -48,11 +48,13 @@ export class Login {
 
   /**
    * Keep `attempt` in the server, tied to this browser by a cookie, and redirect the person to `url`.
-   * @param {{ organization?: string }} [options] With an organization, the person enters straight into it.
+   * @param {{ organization?: string }} [options] With an organization, the person enters straight into it. It needs
+   *   `organizationClaim`.
    * @returns {Promise<{ url: string, attempt: Attempt }>}
    */
   async start({ organization } = {}) {
     const returnTo = this.#returnTo();
+    if (organization && !this.#options.organizationClaim) throw new TypeError('organizationClaim is missing: without it the login ignores the organization');
     const { endpoints } = await this.#provider.discover();
     const attempt = { state: random(), nonce: random(), verifier: random(), ...(organization && { organization }) };
     const params = new URLSearchParams({
@@ -70,7 +72,8 @@ export class Login {
   }
 
   /**
-   * Call it when the person comes back. Delete the attempt first: each one answers once.
+   * Call it when the person comes back. Delete the attempt first: each one answers once. After any error, the way out
+   * is another `start`, and never this same address again.
    * @param {string | URL} address The address that the browser asked for. In Node, `request.url`.
    * @param {Attempt | undefined} attempt What was kept for this same browser.
    * @returns {Promise<Entered>}
@@ -85,9 +88,12 @@ export class Login {
     if (!code) {
       const error = params.get('error');
       if (error === 'access_denied') throw new CredencialError('no-access', 'The person has no access');
+      // The person took too long, or entered in another tab. The login is fine, and another start solves it.
+      if (params.get('error_description') === 'authentication_expired') throw new CredencialError('refused', 'The page of the login had expired');
       if (error === 'temporarily_unavailable' || error === 'server_error') throw new CredencialError('unavailable', 'The login is not available now');
       throw new CredencialError('refused', 'The login did not give a code');
     }
+    await this.#provider.readKeys();
     const tokens = await this.#ask({ grant_type: 'authorization_code', code, redirect_uri: returnTo, code_verifier: attempt.verifier });
     const identity = await this.#provider.check(tokens.idToken, clientId);
     if (identity['nonce'] !== attempt.nonce || (identity['azp'] ?? clientId) !== clientId) throw new CredencialError('refused', 'Another login answered');
@@ -113,7 +119,7 @@ export class Login {
     const shared = this.#renewals.get(refreshToken);
     if (shared && this.#options.now() < shared.until) return shared.renewal;
     const renewal = this.#ask({ grant_type: 'refresh_token', refresh_token: refreshToken }).catch((error) => {
-      throw error instanceof CredencialError && error.code === 'refused' ? new CredencialError('sign-in-required', 'The session ended') : error;
+      throw error instanceof CredencialError && error.code === 'refused' ? new CredencialError('sign-in-required', 'The session ended', { status: error.status }) : error;
     });
     const one = { renewal, until: Infinity };
     this.#renewals.set(refreshToken, one);

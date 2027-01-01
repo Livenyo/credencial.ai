@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
-import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createCredencial, type Attempt, type Credencial } from '../src/index.js';
-import { CLIENT, PERSON, SECRET, Service, STORE } from './service.ts';
+import { createCredencial, CredencialError, type Attempt, type Credencial } from '../src/index.js';
+import { AUDIENCE, CLIENT, PERSON, SECRET, Service, shown, STORE } from './service.ts';
 
 const TOKEN = '/realms/a/token';
 let service: Service;
@@ -24,6 +23,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   await service.close();
 });
 
@@ -46,7 +46,9 @@ describe('start', () => {
   });
 
   it('may ask for an organization', async () => {
-    expect((await begin(credencial, { organization: STORE })).url.searchParams.get('organization')).toBe(STORE);
+    expect((await begin(create({ organizationClaim: 'tenant_id' }), { organization: STORE })).url.searchParams.get('organization')).toBe(STORE);
+    // Without the field in the token, the login would ignore it and nothing would say so.
+    await expect(credencial.login.start({ organization: STORE })).rejects.toThrow(TypeError);
   });
 
   it('needs the addresses of the application', async () => {
@@ -57,9 +59,11 @@ describe('start', () => {
 
 describe('finish', () => {
   it('says who entered and gives the tokens, after an attempt that was stored as text', async () => {
-    const { attempt } = await begin();
-    const entered = await credencial.login.finish(back(attempt), JSON.parse(JSON.stringify(attempt)));
-    expect(entered).toEqual({ subject: PERSON, name: 'Marina Alves', tokens: { accessToken: expect.any(String), refreshToken: 'refresh-1', idToken: expect.any(String), renewAt: expect.any(Number) } });
+    const now = Date.now();
+    const exact = create({ now: () => now });
+    const { attempt } = await begin(exact);
+    const entered = await exact.login.finish(back(attempt), JSON.parse(JSON.stringify(attempt)));
+    expect(entered).toEqual({ subject: PERSON, name: 'Marina Alves', tokens: { accessToken: expect.any(String), refreshToken: 'refresh-1', idToken: expect.any(String), renewAt: now + 270_000 } });
     expect(service.asked.find(({ path }) => path === TOKEN)!.body).toEqual({ client_id: CLIENT, client_secret: SECRET, grant_type: 'authorization_code', code: 'code-1', redirect_uri: 'https://app.example.com/retorno', code_verifier: attempt.verifier });
   });
 
@@ -76,6 +80,8 @@ describe('finish', () => {
       [back(attempt, { iss: 'https://login.example.com' }), attempt],
       ['/retorno?code=code-1', attempt],
       ['/retorno?code=code-1', {} as Attempt],
+      [back(attempt), { ...attempt, nonce: '' }],
+      [back(attempt), { ...attempt, verifier: '' }],
       [`/retorno?state=${attempt.state}&code=code-1`, attempt],
     ] as const) {
       await expect(credencial.login.finish(address, kept)).rejects.toMatchObject({ code: 'refused' });
@@ -83,7 +89,30 @@ describe('finish', () => {
     expect(service.times(TOKEN)).toBe(0);
   });
 
-  it('refuses an identity of another login, application or key', async () => {
+  it('refuses an identity signed by another key', async () => {
+    const { attempt } = await begin();
+    const other = await new Service().open();
+    await other.rotate();
+    const forged = await other.token({ iss: service.issuer, aud: CLIENT, typ: 'ID', nonce: attempt.nonce });
+    await other.close();
+    service.replies.set(TOKEN, () => ({ status: 200, body: { access_token: 'a', refresh_token: 'r', id_token: forged, expires_in: 300 } }));
+    await expect(credencial.login.finish(back(attempt), attempt)).rejects.toMatchObject({ code: 'refused' });
+  });
+
+  it('does not spend the code when the identity could not be checked', async () => {
+    const { attempt } = await begin();
+    service.replies.set('/realms/a/certs', () => ({ status: 500 }));
+    await expect(credencial.login.finish(back(attempt), attempt)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(service.times(TOKEN)).toBe(0);
+  });
+
+  it('refuses a code that the login does not accept', async () => {
+    const { attempt } = await begin();
+    service.replies.set(TOKEN, () => ({ status: 400, body: { error: 'invalid_grant' } }));
+    await expect(credencial.login.finish(back(attempt), attempt)).rejects.toMatchObject({ code: 'refused' });
+  });
+
+  it('refuses an identity of another login or application', async () => {
     const { attempt } = await begin();
     for (const wrong of [{ nonce: 'another' }, { nonce: undefined }, { aud: 'another' }, { iss: 'https://login.example.com' }, { aud: [CLIENT, 'another'], azp: 'another' }, { exp: 1_000_000 }]) {
       service.extra = wrong;
@@ -102,12 +131,29 @@ describe('finish', () => {
     await expect(credencial.login.finish(address, attempt)).rejects.toMatchObject({ code });
   });
 
+  it('asks for another login when the page of the login had expired', async () => {
+    const { attempt } = await begin();
+    const address = `/retorno?${new URLSearchParams({ state: attempt.state, iss: service.issuer, error: 'temporarily_unavailable', error_description: 'authentication_expired' })}`;
+    await expect(credencial.login.finish(address, attempt)).rejects.toMatchObject({ code: 'refused' });
+  });
+
+  it('never shows in the error what came or what was kept', async () => {
+    const { attempt } = await begin();
+    service.extra = { nonce: 'another' };
+    const addresses = [back(attempt), back(attempt, { state: 'strange-state' }), `/retorno?${new URLSearchParams({ state: attempt.state, iss: service.issuer, error: 'strange-error' })}`];
+    for (const address of addresses) {
+      const error = await credencial.login.finish(address, attempt).catch((found: unknown) => found);
+      expect(error).toBeInstanceOf(CredencialError);
+      for (const secret of ['eyJ', 'refresh-', 'code-1', 'strange-', SECRET, PERSON, ...Object.values(attempt)]) expect(shown(error)).not.toContain(secret);
+    }
+  });
+
   it('says for which organization the person entered', async () => {
-    const withOrganization = create({ organizationClaim: 'tenant_id' });
+    const withOrganization = create({ organizationClaim: 'tenant_id', audience: AUDIENCE });
     const { attempt } = await begin(withOrganization, { organization: STORE });
-    service.extra = { tenant_id: STORE };
+    service.extra = { tenant_id: STORE, aud: [CLIENT, AUDIENCE] };
     expect(await withOrganization.login.finish(back(attempt), attempt)).toMatchObject({ organizationId: STORE });
-    for (const wrong of [{}, { tenant_id: PERSON }]) {
+    for (const wrong of [{}, { tenant_id: PERSON }, { tenant_id: STORE, aud: [CLIENT, 'another-api'] }]) {
       service.extra = wrong;
       await expect(withOrganization.login.finish(back(attempt), attempt)).rejects.toMatchObject({ code: 'refused' });
     }
@@ -129,7 +175,10 @@ describe('renew', () => {
     let now = Date.now();
     const { login } = create({ now: () => now });
     await login.renew(tokens);
-    now += 10_000;
+    now += 9_999;
+    expect((await login.renew(tokens)).renewAt).toBe(now - 9_999 + 270_000);
+    expect(service.times(TOKEN)).toBe(1);
+    now += 1;
     await login.renew(tokens);
     expect(service.times(TOKEN)).toBe(2);
   });
@@ -143,19 +192,27 @@ describe('renew', () => {
   });
 
   it.each([
-    ['the session ended', { status: 400, body: { error: 'invalid_grant' } }, 'sign-in-required'],
+    ['the session ended', { status: 400, body: { error: 'invalid_grant', error_description: 'old-refresh' } }, 'sign-in-required'],
     ['the credential is wrong', { status: 401, body: { error: 'invalid_client' } }, 'credential-refused'],
+    ['the credential is wrong, in another way', { status: 400, body: { error: 'unauthorized_client' } }, 'credential-refused'],
+    ['something in the way refused it', { status: 403, body: '<html>' }, 'unavailable'],
+    ['the request is wrong', { status: 400, body: { error: 'invalid_request' } }, 'unavailable'],
     ['the login is busy', { status: 503, body: { error: 'temporarily_unavailable' } }, 'unavailable'],
     ['there were too many', { status: 429 }, 'unavailable'],
     ['the answer was lost', { status: 200, hang: true }, 'interrupted'],
     ['the login broke in the middle', { status: 500 }, 'interrupted'],
     ['the answer is incomplete', { status: 200, body: { access_token: 'a' } }, 'interrupted'],
   ])('tells when %s', async (_, reply, code) => {
-    const late = create({ timeoutMs: 1_000 });
-    // It already knows the addresses: only the next answer is late.
-    await late.login.start();
+    await credencial.login.start();
+    if ('hang' in reply) {
+      const end = new AbortController();
+      service.onSilence = () => end.abort(new DOMException('Too long', 'TimeoutError'));
+      vi.spyOn(AbortSignal, 'timeout').mockReturnValue(end.signal);
+    }
     service.replies.set(TOKEN, () => reply);
-    await expect(('hang' in reply ? late : credencial).login.renew(tokens)).rejects.toMatchObject({ name: 'CredencialError', code });
+    const error = await credencial.login.renew(tokens).catch((found: unknown) => found);
+    expect(error).toMatchObject({ name: 'CredencialError', code });
+    for (const secret of ['old-refresh', SECRET]) expect(shown(error)).not.toContain(secret);
   });
 
   it('can be tried again after it was busy', async () => {
@@ -165,13 +222,6 @@ describe('renew', () => {
     expect(await credencial.login.renew(tokens)).toMatchObject({ refreshToken: 'refresh-1' });
   });
 
-  it('never shows what was sent in the error', async () => {
-    service.replies.set(TOKEN, () => ({ status: 400, body: { error: 'invalid_grant', error_description: 'old-refresh' } }));
-    const error = await credencial.login.renew(tokens).catch((found: unknown) => found);
-    const shown = inspect(error, { depth: 9, showHidden: true });
-    expect(shown).not.toContain('old-refresh');
-    expect(shown).not.toContain(SECRET);
-  });
 });
 
 it('ends the session in the login and comes back home', async () => {
