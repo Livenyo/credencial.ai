@@ -19,4 +19,23 @@ export const allowed: boolean = cookies.allows('analise');
 createLogin({ clientId: 'page' });
 `,
   },
+  node: {
+    files: ['LICENSE', 'README.md', 'package.json', 'src/address.js', 'src/error.js', 'src/index.js', 'src/login.js', 'src/provider.js', 'types/address.d.ts', 'types/error.d.ts', 'types/index.d.ts', 'types/login.d.ts', 'types/provider.d.ts'],
+    dependencies: ['jose'],
+    // The flag is for the oldest version that it serves. In the others it changes nothing.
+    test: ['--experimental-strip-types', '--test', 'packages/node/e2e/installed.ts'],
+    use: `import { createCredencial, CredencialError, type Answer, type Attempt, type Credencial, type Tokens } from '@credencial-ai/node';
+const credencial: Credencial = createCredencial({ issuer: 'https://login.example.com/a', clientId: 'application', clientSecret: 'made-up', api: 'https://api.example.com', audience: 'orders' });
+const answer: Answer = await credencial.decide({ subject: 'a', organizationId: 'b', action: 'see-orders', operation: { id: 'c', description: 'd' } });
+export const why: string | undefined = answer.decision === 'refused' ? answer.reason : answer.decision === 'unavailable' ? answer.message : undefined;
+export const { kind, subject }: { kind: 'person' | 'agent' | 'application'; subject: string } = await credencial.verify(undefined, { accept: ['agent'] });
+export const { url, attempt }: { url: string; attempt: Attempt } = await credencial.login.start();
+export const tokens: Tokens = (await credencial.login.finish(url, attempt)).tokens;
+export const code = (error: unknown) => (error instanceof CredencialError ? error.code : undefined);
+// @ts-expect-error Who the API expects is missing.
+await credencial.verify('token');
+// @ts-expect-error The secret is missing.
+createCredencial({ issuer: 'https://login.example.com/a', clientId: 'application', api: 'https://api.example.com' });
+`,
+  },
 };

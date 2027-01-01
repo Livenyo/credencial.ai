@@ -19,6 +19,7 @@ npm run test:package
 
 - Write the failing test first.
 - Code that runs in the page of the customer has no dependencies and no build: the file that was reviewed is the file that runs.
+- Code that runs in the server of the customer has no build either. Its only dependency is `jose`, which checks signatures.
 - Tokens and personal data stay in memory, and never reach a log or an error message.
 - When in doubt, nothing optional runs and nobody enters.
 - Use only made-up data.

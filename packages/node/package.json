@@ -1,0 +1,32 @@
+{
+  "name": "@credencial-ai/node",
+  "version": "0.1.0",
+  "description": "SDK do Credencial.ai para o servidor em Node: autorização, conferência de tokens e login",
+  "keywords": ["credencial", "authorization", "ai-agents", "login", "oidc", "openid-connect", "pkce"],
+  "license": "Apache-2.0",
+  "homepage": "https://credencial.ai/guia/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Livenyo/credencial.ai.git",
+    "directory": "packages/node"
+  },
+  "bugs": { "url": "https://github.com/Livenyo/credencial.ai/issues" },
+  "type": "module",
+  "sideEffects": false,
+  "engines": { "node": ">=22.12" },
+  "exports": {
+    ".": { "types": "./types/index.d.ts", "browser": null, "default": "./src/index.js" }
+  },
+  "files": ["src", "types"],
+  "publishConfig": { "access": "public" },
+  "scripts": {
+    "prepack": "tsc -p tsconfig.types.json",
+    "test": "vitest run --dir test"
+  },
+  "dependencies": {
+    "jose": "^6.3.1"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}
