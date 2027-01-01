@@ -8,9 +8,8 @@
   "scripts": {
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p packages/browser && tsc --noEmit -p packages/browser/e2e",
-    "test": "npm run test -w @credencial-ai/browser",
-    "test:package": "node scripts/install-package.mjs && playwright test",
-    "test:package:published": "node scripts/test-published.mjs",
+    "test": "npm run test --workspaces",
+    "test:package": "node scripts/test-package.mjs",
     "verify": "npm run lint && npm run typecheck && npm test"
   },
   "devDependencies": {

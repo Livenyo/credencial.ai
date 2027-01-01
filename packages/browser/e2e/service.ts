@@ -5,8 +5,8 @@ import { createServer, type IncomingMessage, type RequestListener, type Server }
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
-/** What was installed by `scripts/install-package.mjs`, and never the code of this folder. */
-const INSTALLED = fileURLToPath(new URL('../../../test-results/project/node_modules/@credencial-ai/browser/', import.meta.url));
+/** What was installed by `scripts/test-package.mjs`, and never the code of this folder. */
+const INSTALLED = fileURLToPath(new URL('../../../test-results/projects/browser/node_modules/@credencial-ai/browser/', import.meta.url));
 /** A careful policy, as in the guide: no code and no style in the text of the page, except what the page itself marks. */
 const POLICY = (elsewhere: string) => `default-src 'none'; script-src 'self' 'nonce-page'; style-src 'nonce-page'; connect-src ${elsewhere}; base-uri 'none'`;
 
