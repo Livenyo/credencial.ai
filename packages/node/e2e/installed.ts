@@ -25,6 +25,7 @@ test('a person enters, acts, renews and leaves', async () => {
   const { subject, tokens } = await credencial.login.finish(`/retorno?${new URLSearchParams({ state: attempt.state, iss: service.issuer, code: 'code-1' })}`, attempt);
   assert.equal(subject, PERSON);
   assert.equal((await credencial.decide({ subject, organizationId: STORE, action: 'see-orders' })).decision, 'allowed');
+  assert.deepEqual(await credencial.actionsOf({ subject, organizationId: STORE }), ['cancel-order', 'see-orders']);
   assert.notEqual((await credencial.login.renew(tokens)).refreshToken, tokens.refreshToken);
   assert.match(await credencial.login.endUrl(tokens), /\/logout\?/);
 });
