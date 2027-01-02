@@ -29,10 +29,15 @@ afterEach(async () => {
 describe('decide', () => {
   it('asks with the credential of the application and says who may act', async () => {
     const operation = { id: STORE, description: 'Cancelar o pedido 1042' };
-    expect(await credencial.decide({ ...QUESTION, operation })).toEqual({ decision: 'allowed', actor: 'person', role: 'auditor' });
+    expect(await credencial.decide({ ...QUESTION, operation })).toEqual({ decision: 'allowed', actor: 'person', roles: ['auditor', 'member'] });
     const { authorization, body } = service.asked.at(-1)!;
     expect(body).toEqual({ ...QUESTION, operation });
     expect(authorization).toMatch(/^Bearer ey/);
+  });
+
+  it.each([[{}], [{ roles: 'auditor' }], [{ roles: ['auditor', 7] }], [{ roles: [''] }]])('leaves out roles that it does not understand, and the decision stands (%o)', async (more) => {
+    service.replies.set(ASK, () => ({ status: 200, body: { decision: 'allowed', actor: 'person', ...more } }));
+    expect(await credencial.decide(QUESTION)).toEqual({ decision: 'allowed', actor: 'person' });
   });
 
   it('tells a wait and a refusal', async () => {
@@ -155,6 +160,30 @@ describe('the own token', () => {
     const answer = await create({ clientSecret: 'another-secret' }).decide(QUESTION);
     expect(answer).toMatchObject({ decision: 'unavailable', message: expect.stringContaining('credential') });
   });
+});
+
+describe('actionsOf', () => {
+  const ACTIONS = '/v1/decisions/actions';
+
+  it('lists what the person may do in the organization, asking only about the two', async () => {
+    expect(await credencial.actionsOf(QUESTION)).toEqual(['cancel-order', 'see-orders']);
+    const { authorization, body } = service.asked.at(-1)!;
+    expect(body).toEqual({ subject: PERSON, organizationId: STORE });
+    expect(authorization).toMatch(/^Bearer ey/);
+    service.replies.set(ACTIONS, () => ({ status: 200, body: { actions: [] } }));
+    expect(await credencial.actionsOf(QUESTION)).toEqual([]);
+  });
+
+  it.each([{ status: 404 }, { status: 500, body: { actions: ['see-orders'] } }, { status: 200, body: {} }, { status: 200, body: { actions: 'see-orders' } }, { status: 200, body: { actions: ['see-orders', 1] } }, { status: 200, hang: true }])(
+    'fails instead of showing a wrong list (%o)',
+    async (reply) => {
+      await credencial.decide(QUESTION);
+      if ('hang' in reply) timeEndsInSilence();
+      service.replies.set(ACTIONS, () => reply);
+      await expect(credencial.actionsOf(QUESTION)).rejects.toMatchObject({ name: 'CredencialError', code: 'unavailable' });
+      expect(service.times(ACTIONS)).toBe(1);
+    },
+  );
 });
 
 describe('organizationsOf', () => {

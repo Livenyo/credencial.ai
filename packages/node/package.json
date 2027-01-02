@@ -1,6 +1,6 @@
 {
   "name": "@credencial-ai/node",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "SDK do Credencial.ai para o servidor em Node: autorização, conferência de tokens e login",
   "keywords": ["credencial", "authorization", "ai-agents", "login", "oidc", "openid-connect", "pkce"],
   "license": "Apache-2.0",

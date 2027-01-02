@@ -117,8 +117,9 @@ export class Service {
         },
       };
     }
-    if (path === '/v1/decisions') return { status: 200, body: { decision: 'allowed', actor: 'person', role: 'auditor' } };
+    if (path === '/v1/decisions') return { status: 200, body: { decision: 'allowed', actor: 'person', roles: ['auditor', 'member'] } };
     if (path === '/v1/decisions/organizations') return { status: 200, body: { organizations: [{ id: STORE, name: 'Loja Centro' }] } };
+    if (path === '/v1/decisions/actions') return { status: 200, body: { actions: ['cancel-order', 'see-orders'] } };
     return { status: 404 };
   }
 }

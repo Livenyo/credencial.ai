@@ -42,7 +42,20 @@ if (answer.decision !== 'allowed') return recusar(answer);
 - `action` é obrigatória. Sem ela, nada é perguntado, e a resposta é `unavailable`.
 - Não guarde a resposta: pergunte a cada operação, para que uma revogação valha na hora.
 - Para um agente executar uma ação sensível, envie `operation: { id, description }`. Guarde o `id` e repita o mesmo enquanto a resposta for `pending`.
+- Quando uma pessoa é permitida, `roles` traz todos os papéis dela na organização. Não decida por eles: pergunte a ação.
 - `credencial.organizationsOf(subject)` lista as organizações da pessoa, só para mostrar opções.
+
+## Mostre só o que a pessoa pode fazer
+
+```js
+const actions = await credencial.actionsOf({ subject, organizationId }); // ['cancelar-pedido', 'ver-pedidos']
+```
+
+Uma consulta traz todas as ações da pessoa na organização, para montar menus e botões. Peça a lista ao abrir a tela e envie à página só o que ela precisa mostrar.
+
+- **A lista não autoriza nada.** Um papel pode mudar com a tela aberta, e esconder um botão não impede uma chamada direta ao seu servidor. Pergunte em `decide` antes de cada operação.
+- **A lista vazia não diz o motivo.** Os papéis podem não permitir nenhuma ação, a pessoa pode não ter acesso, ou a organização pode estar suspensa. Para agentes, ela vem sempre vazia.
+- **Se a consulta falhar,** ela dá erro. Abra a tela sem os botões que dependem dela.
 
 ## Confira quem chama a sua API
 
@@ -82,7 +95,7 @@ const end = await credencial.login.endUrl(session.tokens);
 
 ## Erros
 
-`verify`, `organizationsOf` e o login dão `CredencialError`, com um destes valores em `code`. A mensagem nunca traz token, segredo ou dado pessoal. Quando houve resposta, o erro pode trazer também `status`, `retryAfter` e `correlationId`, que o suporte pede.
+`verify`, `actionsOf`, `organizationsOf` e o login dão `CredencialError`, com um destes valores em `code`. A mensagem nunca traz token, segredo ou dado pessoal. Quando houve resposta, o erro pode trazer também `status`, `retryAfter` e `correlationId`, que o suporte pede.
 
 | `code` | O que aconteceu | O que fazer |
 | --- | --- | --- |

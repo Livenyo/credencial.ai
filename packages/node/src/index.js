@@ -35,7 +35,7 @@ const LONGEST_MS = 2 ** 31 - 1;
  * @property {{ id: string, description: string }} [operation] What a person approves when an agent asks for a sensitive
  *   action. Repeat the same `id` until the answer is no longer `pending`.
  *
- * @typedef {{ decision: 'allowed', actor?: 'person' | 'agent', role?: string }} Allowed
+ * @typedef {{ decision: 'allowed', actor?: 'person' | 'agent', roles?: string[] }} Allowed `roles` are all the ones of a person in the organization.
  * @typedef {{ decision: 'pending', expiresAt?: string }} Pending A person still has to decide. Ask again later.
  * @typedef {{ decision: 'refused', reason: string }} Refused New reasons may appear.
  * @typedef {{ decision: 'unavailable', message: string, status?: number, retryAfter?: number, correlationId?: string }} Unavailable
@@ -46,12 +46,14 @@ const LONGEST_MS = 2 ** 31 - 1;
  * @typedef {'person' | 'agent' | 'application'} Kind
  * @typedef {{ kind: Kind, subject: string, organizationId?: string }} Sender
  *
- * @typedef {Pick<Client, 'decide' | 'organizationsOf' | 'verify'> & { readonly login: Pick<Login, 'start' | 'finish' | 'renew' | 'endUrl'> }} Credencial
+ * @typedef {Pick<Client, 'decide' | 'actionsOf' | 'organizationsOf' | 'verify'> & { readonly login: Pick<Login, 'start' | 'finish' | 'renew' | 'endUrl'> }} Credencial
  *   What `createCredencial` gives. In your tests, any object with the same functions serves.
  */
 
 /** @param {unknown} value */
 const text = (value) => (typeof value === 'string' && value ? value : undefined);
+/** @param {unknown} value @returns {string[] | undefined} */
+const texts = (value) => (Array.isArray(value) && value.every(text) ? value : undefined);
 
 /** Who is acting, and if they may. */
 class Client {
@@ -94,13 +96,27 @@ class Client {
     if (!text(question?.action)) return { decision: 'unavailable', message: 'Nothing was asked: the action is missing' };
     const { body, error } = await this.#ask('', question);
     if (body) {
-      const [actor, role, reason, expiresAt] = [body['actor'], text(body['role']), text(body['reason']), text(body['expiresAt'])];
-      if (body['decision'] === 'allowed') return { decision: 'allowed', ...((actor === 'person' || actor === 'agent') && { actor }), ...(role && { role }) };
+      const [actor, roles, reason, expiresAt] = [body['actor'], texts(body['roles']), text(body['reason']), text(body['expiresAt'])];
+      if (body['decision'] === 'allowed') return { decision: 'allowed', ...((actor === 'person' || actor === 'agent') && { actor }), ...(roles && { roles }) };
       if (body['decision'] === 'pending') return { decision: 'pending', ...(expiresAt && { expiresAt }) };
       if (body['decision'] === 'refused') return { decision: 'refused', reason: reason ?? 'unknown' };
     }
     const { message, status, retryAfter, correlationId } = error ?? UNKNOWN();
     return { decision: 'unavailable', message, ...(status && { status }), ...(retryAfter && { retryAfter }), ...(correlationId && { correlationId }) };
+  }
+
+  /**
+   * Everything that the person may do in the organization now, only to choose what to show. Each operation is still asked
+   * about with `decide`. An empty list does not say why, and the one of an agent is always empty.
+   * @param {Pick<Question, 'subject' | 'organizationId'>} who
+   * @returns {Promise<string[]>}
+   */
+  async actionsOf({ subject, organizationId }) {
+    const { body, error } = await this.#ask('/actions', { subject, organizationId });
+    if (error) throw error;
+    const actions = texts(body['actions']);
+    if (!actions) throw UNKNOWN();
+    return actions;
   }
 
   /**
